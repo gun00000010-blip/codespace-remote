@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://api.github.com; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1b2230">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Codespace Remote">
+<title>รีโมต Codespace</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <h1>รีโมต Codespace</h1>
+  <button type="button" id="btn-settings" class="icon-btn" aria-label="ตั้งค่า token" hidden>
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.3 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5L19.4 13ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z" transform="translate(-1 0)"/></svg>
+  </button>
+</header>
+
+<main>
+  <!-- หน้าตั้งค่า token -->
+  <section id="view-setup" hidden>
+    <h2>ใส่ token ของ GitHub</h2>
+    <p class="lead">หน้านี้ใช้ token ของคุณเรียก GitHub API โดยตรงจากมือถือ เพื่อสั่งเปิด/ปิด Codespace</p>
+
+    <label for="token-input" class="field-label">Fine-grained personal access token</label>
+    <input id="token-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text" placeholder="github_pat_...">
+    <div class="row">
+      <button type="button" id="btn-save" class="btn btn-primary">บันทึก token</button>
+    </div>
+    <p id="setup-msg" class="msg" role="status" aria-live="polite"></p>
+
+    <details class="help" open>
+      <summary>สร้าง token แบบไหน</summary>
+      <ol>
+        <li>เปิด <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">หน้าสร้าง fine-grained token</a></li>
+        <li>ตั้งวันหมดอายุ (Expiration) ให้สั้นเท่าที่สะดวก</li>
+        <li>Repository access เลือก <b>Only select repositories</b> แล้วเลือก <b>codespaces-cloud-desktop</b></li>
+        <li>Repository permissions:
+          <ul>
+            <li><b>Codespaces</b>: Read-only</li>
+            <li><b>Codespaces lifecycle admin</b>: Read and write</li>
+          </ul>
+          ไม่ต้องให้สิทธิ์อื่น
+        </li>
+      </ol>
+    </details>
+
+    <p class="warn">token จะถูกเก็บในเบราว์เซอร์ของมือถือเครื่องนี้เท่านั้น ใครได้มือถือไปก็สั่งเปิด/ปิดเครื่องได้ ใช้เฉพาะมือถือส่วนตัว และตั้งวันหมดอายุให้ token เสมอ</p>
+
+    <div class="row">
+      <button type="button" id="btn-back" class="btn" hidden>กลับหน้าหลัก</button>
+      <button type="button" id="btn-forget" class="btn btn-danger-ghost">ลบ token ออกจากเครื่องนี้</button>
+    </div>
+  </section>
+
+  <!-- หน้าหลัก -->
+  <section id="view-main" hidden>
+    <div id="picker-wrap" class="picker" hidden>
+      <label for="picker" class="field-label">เลือก Codespace</label>
+      <select id="picker"></select>
+    </div>
+
+    <div id="card" class="card" hidden>
+      <div class="status">
+        <div id="lamp" class="lamp" data-tone="unknown" aria-hidden="true"></div>
+        <div class="status-text">
+          <p id="state-label" class="state-label">-</p>
+          <p id="since" class="since"></p>
+        </div>
+      </div>
+      <dl class="meta">
+        <dt>ชื่อ</dt><dd id="cs-name">-</dd>
+        <dt>เครื่อง</dt><dd id="cs-machine">-</dd>
+        <dt>ใช้ล่าสุด</dt><dd id="cs-last">-</dd>
+      </dl>
+    </div>
+
+    <p id="msg" class="msg" role="status" aria-live="polite"></p>
+
+    <div class="controls">
+      <button type="button" id="btn-start" class="btn btn-primary btn-big" disabled>เปิดเครื่อง</button>
+      <button type="button" id="btn-stop" class="btn btn-danger btn-big" disabled>ปิดเครื่อง</button>
+    </div>
+
+    <div class="links">
+      <a id="link-panel" class="btn btn-link" target="_blank" rel="noopener noreferrer" aria-disabled="true">เข้าแผงควบคุม</a>
+      <a id="link-vnc" class="btn btn-link" target="_blank" rel="noopener noreferrer" aria-disabled="true">เปิดจอ VNC</a>
+    </div>
+    <p class="note">หลังเปิดเครื่องใหม่ ถ้าแผงควบคุมหรือจอ VNC ไม่ขึ้น ให้เปิด Codespace ในเบราว์เซอร์ แล้วตั้งพอร์ต 8080 และ 6080 เป็น Public ใหม่ในแท็บ PORTS</p>
+    <p class="note"><a id="link-editor" target="_blank" rel="noopener noreferrer" aria-disabled="true">เปิด Codespace ในเบราว์เซอร์</a></p>
+
+    <div class="row">
+      <button type="button" id="btn-refresh" class="btn">รีเฟรช</button>
+    </div>
+  </section>
+</main>
+</body>
+</html>
