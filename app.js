@@ -36,7 +36,7 @@
   function isValidToken(token) { return typeof token === 'string' && TOKEN_RE.test(token); }
 
   // จอ VNC เปิดผ่านแผงควบคุม (พอร์ต 8080) ที่ /vnc/ — พอร์ต 6080 ต้องเป็น private เสมอ
-  var VNC_PATH = 'vnc/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=vnc/websockify';
+  var VNC_PATH = 'vnc/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=websockify';
 
   // สร้าง URL พอร์ตที่ forward ออกมา เช่น https://{name}-8080.app.github.dev/ (ต่อท้ายด้วย path ได้)
   function portUrl(cs, port, path) {
