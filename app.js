@@ -35,12 +35,15 @@
 
   function isValidToken(token) { return typeof token === 'string' && TOKEN_RE.test(token); }
 
-  // สร้าง URL พอร์ตที่ forward ออกมา เช่น https://{name}-8080.app.github.dev/
-  function portUrl(cs, port) {
+  // จอ VNC เปิดผ่านแผงควบคุม (พอร์ต 8080) ที่ /vnc/ — พอร์ต 6080 ต้องเป็น private เสมอ
+  var VNC_PATH = 'vnc/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=vnc/websockify';
+
+  // สร้าง URL พอร์ตที่ forward ออกมา เช่น https://{name}-8080.app.github.dev/ (ต่อท้ายด้วย path ได้)
+  function portUrl(cs, port, path) {
     if (!cs || !isValidName(cs.name)) return null;
     var domain = cs.github_codespaces_port_forwarding_domain;
     if (typeof domain !== 'string' || !DOMAIN_RE.test(domain)) domain = 'app.github.dev';
-    return 'https://' + cs.name + '-' + port + '.' + domain.toLowerCase() + '/';
+    return 'https://' + cs.name + '-' + port + '.' + domain.toLowerCase() + '/' + (path || '');
   }
 
   function editorUrl(cs) {
@@ -235,7 +238,7 @@
     el.refresh.disabled = app.busy;
     el.picker.disabled = app.busy;
     setLink(el.panel, on ? portUrl(cs, 8080) : null);
-    setLink(el.vnc, on ? portUrl(cs, 6080) : null);
+    setLink(el.vnc, on ? portUrl(cs, 8080, VNC_PATH) : null);
     setLink(el.editor, on ? editorUrl(cs) : null);
   }
 
