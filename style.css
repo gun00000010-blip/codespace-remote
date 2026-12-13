@@ -204,6 +204,25 @@ input:focus-visible, select:focus-visible, .btn:focus-visible, .icon-btn:focus-v
   border-radius: 0 10px 10px 0;
 }
 
+/* กล่องโควตา: แถบเขียว / เหลือง (>75%) / แดง (>90%) */
+.quota { margin-top: 12px; padding: 16px 20px 12px; }
+.quota-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.quota-head h2 { font-size: 1.1rem; margin: 0; }
+.btn-small { min-height: 44px; padding: 0 16px; font-size: .95rem; }
+.quota-main { font-size: 1.05rem; font-weight: 600; margin: 10px 0 8px; }
+.quota-line { margin: 8px 0 0; font-size: .95rem; }
+.meter { height: 14px; background: #141a25; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.meter-fill { height: 100%; width: 0; background: var(--off); transition: width .4s ease; }
+.meter-fill[data-level="ok"] { background: var(--on); }
+.meter-fill[data-level="warn"] { background: var(--busy); }
+.meter-fill[data-level="bad"] { background: var(--danger); }
+.quota-line[data-level="warn"] { color: var(--busy); }
+.quota-line[data-level="bad"] { color: var(--danger); }
+
+@media (prefers-reduced-motion: reduce) {
+  .meter-fill { transition: none; }
+}
+
 @media (max-width: 360px) {
   .controls, .links { grid-template-columns: 1fr; }
   .lamp { width: 76px; height: 76px; }

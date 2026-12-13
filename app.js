@@ -148,12 +148,150 @@
     return !isTransient(state) && elapsed > 30000;
   }
 
+  // ---------------- โควตาเดือนนี้ (พอร์ตจาก /api/usage ของ mobile_app.py) ----------------
+
+  var INCLUDED_CORE_HOURS = 120;
+  var INCLUDED_STORAGE_GB_MONTHS = 15;
+  var LOGIN_KEY = 'csr_login';
+  var LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+  // จำนวนคอร์จากชื่อ sku เช่น codespaces_compute_d4 หรือ "Codespaces compute 2-core"
+  var SKU_CORES_RE = /_d(\d+)|(\d+)[ _-]?core/i;
+
+  function skuCores(sku) {
+    var m = SKU_CORES_RE.exec(String(sku || ''));
+    if (!m) return null;
+    var cores = parseInt(m[1] || m[2], 10);
+    return cores > 0 ? cores : null;
+  }
+
+  function toNumber(v) {
+    var n = Number(v);
+    return isFinite(n) ? n : 0;
+  }
+
+  function monthHours(year, month) {
+    return new Date(Date.UTC(year, month, 0)).getUTCDate() * 24;
+  }
+
+  // เขียว / เหลือง (>75%) / แดง (>90%)
+  function usageLevel(percent) {
+    if (percent > 90) return 'bad';
+    if (percent > 75) return 'warn';
+    return 'ok';
+  }
+
+  // แปลง storage เป็น GB-month ตามหน่วยที่ API บอก ไม่รู้หน่วยคืน null (ไม่เดา)
+  function storageGbMonths(qty, unit, year, month) {
+    var u = unit.toLowerCase();
+    if (!/gigabyte|gb/.test(u)) return null;
+    if (/month/.test(u)) return qty;
+    if (/hour/.test(u)) return qty / monthHours(year, month);
+    return null;
+  }
+
+  // รวม core-hours ของ compute และ GB-month ของ storage จาก usageItems
+  // ถ้าอ่านหน่วย/คอร์ไม่ได้ ให้ status "unknown" แทนการเดาตัวเลข
+  function summarizeUsage(items, year, month) {
+    var used = 0, storageUsed = 0;
+    var computeFound = false, otherCodespaces = false, unknown = false;
+    var storageFound = false, storageUnknown = false;
+    (Array.isArray(items) ? items : []).forEach(function (item) {
+      if (!item || typeof item !== 'object') return;
+      var sku = String(item.sku || '');
+      var product = String(item.product || '').toLowerCase() || sku.toLowerCase();
+      if (product.indexOf('codespaces') < 0) return;
+      var unit = String(item.unitType || '');
+      var qty = toNumber(item.grossQuantity);
+      if (sku.toLowerCase().indexOf('compute') < 0) {
+        otherCodespaces = true;
+        if (sku.toLowerCase().indexOf('storage') >= 0) {
+          storageFound = true;
+          var gb = storageGbMonths(qty, unit, year, month);
+          if (gb === null) storageUnknown = true; else storageUsed += gb;
+        }
+        return;
+      }
+      computeFound = true;
+      if (unit.toLowerCase().indexOf('core') >= 0) { used += qty; return; } // เป็น core-hours อยู่แล้ว
+      var cores = skuCores(sku);
+      if (cores === null) { unknown = true; return; }
+      used += qty * cores;
+    });
+
+    var compute;
+    if (unknown || (otherCodespaces && !computeFound)) {
+      compute = { status: 'unknown' };
+    } else {
+      var remaining = Math.max(INCLUDED_CORE_HOURS - used, 0);
+      var percent = used / INCLUDED_CORE_HOURS * 100;
+      compute = {
+        status: 'ok', used: used, included: INCLUDED_CORE_HOURS, remaining: remaining,
+        percent: percent, level: usageLevel(percent), hours2: remaining / 2, hours4: remaining / 4
+      };
+    }
+    var storage = null;
+    if (storageFound) {
+      if (storageUnknown) {
+        storage = { status: 'unknown' };
+      } else {
+        var sp = storageUsed / INCLUDED_STORAGE_GB_MONTHS * 100;
+        storage = { status: 'ok', used: storageUsed, included: INCLUDED_STORAGE_GB_MONTHS, percent: sp, level: usageLevel(sp) };
+      }
+    }
+    return { compute: compute, storage: storage };
+  }
+
+  // โควตารีเซ็ตวันที่ 1 ของเดือนถัดไป (UTC)
+  function resetDate(now) {
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  }
+
+  function usageErrorMessage(err) {
+    if (!err || err.kind === 'network') {
+      return 'เบราว์เซอร์เรียก API นี้ไม่ได้ (เครือข่ายขัดข้องหรือถูกบล็อก) ลองใหม่ภายหลัง หรือดูที่ github.com/settings/billing';
+    }
+    if (err.status === 401) return 'token หมดอายุหรือผิด กดเฟืองเพื่อใส่ token ใหม่';
+    if (err.status === 403 || err.status === 404) {
+      return 'token ขาดสิทธิ์ดูการใช้งาน: แก้ token ที่ github.com/settings/personal-access-tokens → ' +
+        'Account permissions → Plan: Read-only แล้วกดรีเฟรช';
+    }
+    return 'GitHub ตอบกลับผิดปกติ (HTTP ' + err.status + ')';
+  }
+
+  // หา username จาก GET /user แล้ว cache ไว้ใน store (sessionStorage)
+  function getLogin(token, f, store) {
+    var cached = store && store.get(LOGIN_KEY);
+    if (cached && LOGIN_RE.test(cached)) return Promise.resolve(cached);
+    return apiRequest('/user', token, 'GET', f).then(function (u) {
+      var login = u && typeof u.login === 'string' ? u.login : '';
+      if (!LOGIN_RE.test(login)) throw new ApiError(0, 'http');
+      if (store) store.set(LOGIN_KEY, login);
+      return login;
+    });
+  }
+
+  function fetchUsage(token, f, now, store) {
+    var year = now.getUTCFullYear();
+    var month = now.getUTCMonth() + 1;
+    return getLogin(token, f, store).then(function (login) {
+      return apiRequest('/users/' + encodeURIComponent(login) + '/settings/billing/usage/summary' +
+        '?product=codespaces&year=' + year + '&month=' + month, token, 'GET', f);
+    }).then(function (data) {
+      var s = summarizeUsage(data && data.usageItems, year, month);
+      s.reset = resetDate(now);
+      return s;
+    });
+  }
+
   var Core = {
     stateInfo: stateInfo, isTransient: isTransient, isValidName: isValidName,
     isValidToken: isValidToken, portUrl: portUrl, editorUrl: editorUrl,
     errorMessage: errorMessage, roughDuration: roughDuration, sinceText: sinceText,
     apiRequest: apiRequest, listCodespaces: listCodespaces, getCodespace: getCodespace,
-    powerCodespace: powerCodespace, pollDone: pollDone, ApiError: ApiError
+    powerCodespace: powerCodespace, pollDone: pollDone, ApiError: ApiError,
+    skuCores: skuCores, monthHours: monthHours, usageLevel: usageLevel,
+    summarizeUsage: summarizeUsage, resetDate: resetDate, usageErrorMessage: usageErrorMessage,
+    getLogin: getLogin, fetchUsage: fetchUsage, LOGIN_KEY: LOGIN_KEY
   };
 
   if (typeof module === 'object' && module.exports) module.exports = Core;
@@ -171,16 +309,30 @@
     lamp: $('lamp'), stateLabel: $('state-label'), since: $('since'),
     csName: $('cs-name'), csMachine: $('cs-machine'), csLast: $('cs-last'),
     msg: $('msg'), start: $('btn-start'), stop: $('btn-stop'), refresh: $('btn-refresh'),
-    panel: $('link-panel'), vnc: $('link-vnc'), editor: $('link-editor')
+    panel: $('link-panel'), vnc: $('link-vnc'), editor: $('link-editor'),
+    quotaRefresh: $('btn-quota-refresh'), quotaMain: $('quota-main'), quotaBar: $('quota-bar'),
+    quotaFill: $('quota-fill'), quotaLeft: $('quota-left'), quotaStorage: $('quota-storage'),
+    quotaReset: $('quota-reset'), quotaMsg: $('quota-msg')
   };
 
   var app = { list: [], current: null, busy: false, pollId: 0 };
+  // โควตา: ถามซ้ำได้ไม่ถี่กว่า QUOTA_MIN_GAP_MS และถามเองทุก QUOTA_EVERY_MS ขณะเปิดหน้า
+  var QUOTA_EVERY_MS = 10 * 60 * 1000;
+  var QUOTA_MIN_GAP_MS = 30 * 1000;
+  var quota = { at: 0, inflight: false, gen: 0 };
 
   function storageGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function storageSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ไม่มีที่เก็บ */ } }
   function storageDel(k) { try { localStorage.removeItem(k); } catch (e) { /* ไม่มีที่เก็บ */ } }
 
   function token() { return storageGet(TOKEN_KEY) || ''; }
+
+  // cache username เฉพาะแท็บนี้ (sessionStorage)
+  var loginStore = {
+    get: function (k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* ไม่มีที่เก็บ */ } },
+    del: function (k) { try { sessionStorage.removeItem(k); } catch (e) { /* ไม่มีที่เก็บ */ } }
+  };
 
   function say(node, text, kind) {
     node.textContent = text || '';
@@ -202,6 +354,7 @@
     el.main.hidden = false;
     el.settings.hidden = false;
     loadList();
+    loadQuota(false);
   }
 
   function setLink(a, url) {
@@ -347,6 +500,93 @@
     });
   }
 
+  function fmt(n) {
+    return (Math.round(n * 10) / 10).toLocaleString('th-TH', { maximumFractionDigits: 1 });
+  }
+
+  function formatDay(d) {
+    try {
+      return d.toLocaleDateString('th-TH', { dateStyle: 'long', timeZone: 'UTC' });
+    } catch (e) {
+      return d.toISOString().slice(0, 10);
+    }
+  }
+
+  function setBar(percent, level) {
+    var p = Math.max(0, Math.min(100, percent));
+    el.quotaFill.style.width = p + '%';
+    el.quotaFill.setAttribute('data-level', level || 'unknown');
+    el.quotaBar.setAttribute('aria-valuenow', String(Math.round(p)));
+  }
+
+  function renderQuota(u) {
+    var c = u.compute;
+    if (c.status === 'ok') {
+      el.quotaMain.textContent = 'ใช้ไป ' + fmt(c.used) + ' core-hours จาก ' + c.included + ' (' + fmt(c.percent) + '%)';
+      el.quotaLeft.textContent = 'เหลือ ' + fmt(c.remaining) + ' core-hours ≈ เครื่อง 2-core ' + fmt(c.hours2) +
+        ' ชม. / 4-core ' + fmt(c.hours4) + ' ชม.';
+      setBar(c.percent, c.level);
+    } else {
+      el.quotaMain.textContent = 'ใช้ไป: ไม่ทราบ (API ส่งหน่วยที่อ่านไม่ได้)';
+      el.quotaLeft.textContent = 'เหลือ: ไม่ทราบ ดูตัวเลขจริงที่ github.com/settings/billing';
+      setBar(0, 'unknown');
+    }
+    var s = u.storage;
+    el.quotaStorage.hidden = !s;
+    if (s) {
+      el.quotaStorage.textContent = s.status === 'ok'
+        ? 'พื้นที่เก็บ ' + fmt(s.used) + ' จาก ' + s.included + ' GB-month (' + fmt(s.percent) + '%)'
+        : 'พื้นที่เก็บ: ไม่ทราบ';
+      if (s.status === 'ok') el.quotaStorage.setAttribute('data-level', s.level);
+      else el.quotaStorage.removeAttribute('data-level');
+    }
+    el.quotaReset.textContent = 'รีเซ็ตวันที่ ' + formatDay(u.reset);
+  }
+
+  // force=false: ข้ามถ้าเพิ่งถามไปไม่ถึง QUOTA_MIN_GAP_MS (กันยิงถี่)
+  function loadQuota(force) {
+    var t = token();
+    if (!t || quota.inflight) return;
+    var since = Date.now() - quota.at;
+    // เผื่อ 1 นาทีให้ timer 10 นาทีไม่พลาดรอบเพราะเวลาคลาดเล็กน้อย
+    if (quota.at && since < (force ? QUOTA_MIN_GAP_MS : QUOTA_EVERY_MS - 60000)) {
+      if (force) say(el.quotaMsg, 'เพิ่งอัปเดตไป รอสักครู่แล้วค่อยรีเฟรชอีกครั้ง');
+      return;
+    }
+    var gen = quota.gen;
+    quota.inflight = true;
+    el.quotaRefresh.disabled = true;
+    say(el.quotaMsg, 'กำลังอ่านโควตา...');
+    fetchUsage(t, null, new Date(), loginStore).then(function (u) {
+      if (gen !== quota.gen) return;
+      renderQuota(u);
+      say(el.quotaMsg, 'อัปเดตเมื่อ ' + new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }));
+    }, function (err) {
+      if (gen !== quota.gen) return;
+      say(el.quotaMsg, usageErrorMessage(err), 'error');
+    }).then(function () {
+      if (gen !== quota.gen) return;
+      quota.at = Date.now();
+      quota.inflight = false;
+      el.quotaRefresh.disabled = false;
+    });
+  }
+
+  // token เปลี่ยน/ถูกลบ: ล้างผลเก่าและ username ที่ cache ไว้
+  function resetQuota() {
+    quota.gen++;
+    quota.at = 0;
+    quota.inflight = false;
+    loginStore.del(LOGIN_KEY);
+    el.quotaRefresh.disabled = false;
+    el.quotaMain.textContent = '-';
+    el.quotaLeft.textContent = '';
+    el.quotaStorage.hidden = true;
+    el.quotaReset.textContent = '';
+    setBar(0, 'unknown');
+    say(el.quotaMsg, '');
+  }
+
   el.save.addEventListener('click', function () {
     var v = el.tokenInput.value.trim();
     if (!isValidToken(v)) {
@@ -355,6 +595,7 @@
     }
     storageSet(TOKEN_KEY, v);
     el.tokenInput.value = '';
+    resetQuota();
     showMain();
   });
   el.tokenInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') el.save.click(); });
@@ -362,6 +603,7 @@
     storageDel(TOKEN_KEY);
     storageDel(NAME_KEY);
     app.list = []; app.current = null; app.busy = false; app.pollId++;
+    resetQuota();
     el.tokenInput.value = '';
     el.back.hidden = true;
     say(el.setupMsg, 'ลบ token ออกจากเครื่องนี้แล้ว', 'ok');
@@ -369,6 +611,7 @@
   el.back.addEventListener('click', showMain);
   el.settings.addEventListener('click', showSetup);
   el.refresh.addEventListener('click', function () { if (!app.busy) loadList(); });
+  el.quotaRefresh.addEventListener('click', function () { loadQuota(true); });
   el.start.addEventListener('click', function () { power('start'); });
   el.stop.addEventListener('click', function () { power('stop'); });
   el.picker.addEventListener('change', function () {
@@ -382,7 +625,12 @@
   });
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible' && !el.main.hidden && !app.busy && token()) loadList();
+    if (document.visibilityState === 'visible' && !el.main.hidden) loadQuota(false);
   });
+  // ถามโควตาเองทุก 10 นาทีเฉพาะตอนหน้าเปิดอยู่
+  setInterval(function () {
+    if (document.visibilityState === 'visible' && !el.main.hidden) loadQuota(false);
+  }, QUOTA_EVERY_MS);
 
   if (token()) showMain(); else showSetup();
 })();

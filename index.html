@@ -47,6 +47,11 @@
             <li><b>Codespaces</b>: Read-only</li>
             <li><b>Codespaces lifecycle admin</b>: Read and write</li>
           </ul>
+        </li>
+        <li>Account permissions:
+          <ul>
+            <li><b>Plan</b>: Read-only (ใช้ดูโควตาชั่วโมงที่เหลือ)</li>
+          </ul>
           ไม่ต้องให้สิทธิ์อื่น
         </li>
       </ol>
@@ -83,6 +88,21 @@
     </div>
 
     <p id="msg" class="msg" role="status" aria-live="polite"></p>
+
+    <section class="card quota" aria-labelledby="quota-title">
+      <div class="quota-head">
+        <h2 id="quota-title">โควตาเดือนนี้</h2>
+        <button type="button" id="btn-quota-refresh" class="btn btn-small">รีเฟรช</button>
+      </div>
+      <p id="quota-main" class="quota-main">-</p>
+      <div id="quota-bar" class="meter" role="progressbar" aria-labelledby="quota-title" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="quota-fill" class="meter-fill" data-level="unknown"></div>
+      </div>
+      <p id="quota-left" class="quota-line"></p>
+      <p id="quota-storage" class="quota-line" hidden></p>
+      <p id="quota-reset" class="since"></p>
+      <p id="quota-msg" class="msg" role="status" aria-live="polite"></p>
+    </section>
 
     <div class="controls">
       <button type="button" id="btn-start" class="btn btn-primary btn-big" disabled>เปิดเครื่อง</button>
